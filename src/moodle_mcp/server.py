@@ -1,9 +1,31 @@
-from mcp.server.fastmcp import FastMCP
+import os
 
-from . import api
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.requests import Request
+from starlette.responses import FileResponse, PlainTextResponse
+
+from . import api, files
 from .logger import logger
 
 mcp = FastMCP("moodle-mcp", dependencies=["glom", "requests"])
+
+
+@mcp.custom_route("/files/{key:path}", methods=["GET"])
+async def download_file(request: Request):
+    """Serve a download-area file when its signed URL is valid (see files.py)."""
+    try:
+        expires_at = int(request.query_params.get("exp", "0"))
+    except ValueError:
+        expires_at = 0
+    resolved = files.resolve(
+        request.path_params["key"], expires_at, request.query_params.get("sig", "")
+    )
+    if resolved is None:
+        return PlainTextResponse("Not found or link expired", status_code=404)
+    return FileResponse(
+        resolved.path, media_type=resolved.content_type, filename=resolved.filename
+    )
 
 
 @mcp.tool()
@@ -133,6 +155,42 @@ def extract_assignment_requirements(assignid: int) -> api.AssignmentRequirements
 
 
 @mcp.tool()
+def get_course_file(fileurl: str, dest_filename: str | None = None) -> api.CourseFile:
+    """Download a course file from Moodle (read-only) and return a short-lived
+    download URL.
+
+    Pass a file URL from get_course_content (contents[].fileurl, paths under
+    /webservice/pluginfile.php/). Optionally pass dest_filename to override the
+    saved filename. The returned URL is served by this MCP and needs the same
+    `Authorization: Bearer <MCP_TOKEN>` header as the MCP endpoint itself;
+    fetch it with: curl -H "Authorization: Bearer $MCP_TOKEN" -o <file> <url>"""
+    return api.get_course_file(fileurl, dest_filename)
+
+
+@mcp.tool()
+def get_download_url(path: str) -> files.DownloadLink:
+    """Get a short-lived download URL for a file already in the shared downloads
+    folder.
+
+    Use it for files left there by other MCP servers (for example Google Drive's
+    downloadFile with localPath=/downloads/<name>) or copied in by hand. `path`
+    is relative to the downloads folder (no leading slash). The URL needs the
+    same `Authorization: Bearer <MCP_TOKEN>` header as the MCP endpoint:
+    curl -H "Authorization: Bearer $MCP_TOKEN" -o <file> <url>"""
+    info = files.describe(path)
+    if info is None:
+        raise ValueError(f"no such file in the downloads folder: {path}")
+    download_url, expires_at = files.signed_url(path)
+    return {
+        "filename": info.filename,
+        "size_bytes": info.size_bytes,
+        "content_type": info.content_type,
+        "download_url": download_url,
+        "expires_at": expires_at,
+    }
+
+
+@mcp.tool()
 def find_relevant_materials(assignid: int) -> api.RelevantMaterials:
     """Find course content and search results relevant to a specific assignment, ranked by relevance"""
     return api.find_relevant_materials(assignid)
@@ -151,5 +209,16 @@ def create_implementation_plan(assignid: int) -> api.ImplementationPlan:
 
 
 def main():
-    logger.info("Starting moodle-mcp server")
-    mcp.run()
+    transport = os.getenv("MOODLE_MCP_TRANSPORT", "stdio").lower()
+    logger.info(f"Starting moodle-mcp server ({transport})")
+    if transport in ("http", "streamable-http", "streamable_http"):
+        mcp.settings.host = os.getenv("MOODLE_MCP_HOST", "0.0.0.0")
+        mcp.settings.port = int(os.getenv("MOODLE_MCP_PORT", "8096"))
+        mcp.settings.streamable_http_path = "/mcp"
+        # The Caddy gateway forwards the public Host header; auth is handled there.
+        mcp.settings.transport_security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=False
+        )
+        mcp.run(transport="streamable-http")
+    else:
+        mcp.run()

@@ -6,7 +6,11 @@ from dotenv import load_dotenv
 ENV_LOADED = False
 
 
-def to_json_file(data, filename, folder="output"):
+def to_json_file(data, filename, folder=None):
+    """Debug dump, disabled by default: set MOODLE_MCP_DUMP_DIR to enable."""
+    folder = folder or os.getenv("MOODLE_MCP_DUMP_DIR")
+    if not folder:
+        return
     if not os.path.exists(folder):
         os.makedirs(folder)
 

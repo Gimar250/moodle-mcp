@@ -1,18 +1,24 @@
+import os
 import re
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing_extensions import TypedDict
+from urllib.parse import unquote, urlparse
 
+import requests
 from glom import Coalesce, glom
 
+from . import files
 from .logger import logger
 from .moodle import (
     APIFunction,
+    MOODLE_TOKEN,
+    MOODLE_URL,
     MoodleAPIError,
     format_moodle_array_params,
     get_moodle_api_data,
 )
-from .utils import to_json_file
+from .utils import getenv, to_json_file
 
 
 # ---------------------------------------------------------------------------
@@ -2212,6 +2218,70 @@ def create_implementation_plan(assignid: int) -> ImplementationPlan:
         "steps": steps,
         "milestones": milestones,
         "risk_factors": risk_factors,
+    }
+
+
+class CourseFile(TypedDict):
+    filename: str
+    size_bytes: int
+    content_type: str
+    download_url: str
+    expires_at: int
+
+
+def get_course_file(fileurl: str, dest_filename: str | None = None) -> CourseFile:
+    """Download a course file from Moodle (read-only) and return a signed URL.
+
+    `fileurl` must be a file URL from the configured Moodle site — i.e. one of
+    the `contents[].fileurl` values returned by `get_course_content`
+    (paths under /webservice/pluginfile.php/). The download is authenticated
+    with the configured Moodle token.
+
+    Returns the saved filename, absolute path (as seen inside the MCP
+    container), size in bytes, and the response Content-Type.
+    """
+    site = urlparse(MOODLE_URL)
+    parsed = urlparse(fileurl)
+
+    if parsed.scheme not in ("http", "https") or parsed.netloc != site.netloc:
+        raise ValueError(
+            f"fileurl must be from the configured Moodle site ({site.netloc})"
+        )
+    if "/webservice/pluginfile.php/" not in parsed.path:
+        raise ValueError(
+            "fileurl must be a Moodle pluginfile URL (webservice/pluginfile.php/...), "
+            "e.g. one of the contents[].fileurl values from get_course_content"
+        )
+
+    # Keep a readable, sanitized basename from the URL or the explicit override.
+    name = dest_filename or os.path.basename(unquote(parsed.path)) or "downloaded_file"
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", name)
+
+    logger.info(f"Downloading course file: {fileurl}")
+
+    try:
+        with requests.get(
+            fileurl, params={"token": MOODLE_TOKEN}, stream=True, timeout=60
+        ) as rsp:
+            if rsp.status_code != 200:
+                raise MoodleAPIError(
+                    "http_error",
+                    f"HTTP {rsp.status_code} downloading {fileurl}",
+                    "get_course_file",
+                )
+            content_type = rsp.headers.get("Content-Type", "application/octet-stream")
+            stored = files.store(rsp.iter_content(chunk_size=65536), name, content_type)
+    except requests.RequestException as e:
+        logger.error(f"Network error downloading {fileurl}: {e}")
+        raise MoodleAPIError("network_error", str(e), "get_course_file") from e
+
+    download_url, expires_at = files.signed_url(stored.id)
+    return {
+        "filename": stored.filename,
+        "size_bytes": stored.size_bytes,
+        "content_type": stored.content_type,
+        "download_url": download_url,
+        "expires_at": expires_at,
     }
 
 

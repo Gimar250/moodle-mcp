@@ -4,6 +4,26 @@
 
 > A Model Context Protocol (MCP) server implementation that provides capabilities to interact with Moodle LMS.
 
+> **Local notes (this checkout, not upstream):** here at Deusto/Alud (Moodle 4.5.13) this
+> project **runs on the home server** — CT 102 `jacobo`, Compose project `mcps` in
+> `/root/mcps`, streamable HTTP at `http://192.168.1.97:8096/mcp` (this checkout is the
+> source of truth, not what runs). It used to run on the PC through the `mcps/` Compose
+> project; that service was removed on 23 nov 2026. Full manual:
+> `~/PM961/Nextcloud/servidor/state/mcp.md`.
+> Two pre-existing local edits: `mod_forum_get_discussions` is renamed to
+> `mod_forum_get_forum_discussions` in `src/moodle_mcp/moodle.py` and `src/moodle_mcp/api.py`
+> (the upstream name does not exist on Moodle 4.5), and the google-drive service's
+> `mcp-proxy` command needs `--pass-environment` before `--` so its env vars reach the child.
+> Downloaded files are served over HTTP, not left on the server: `get_course_file`
+> stores them in `files/` and returns a short-lived signed `download_url`
+> (`/moodle/files/<key>`) that the client fetches with the same bearer token
+> (`curl -H "Authorization: Bearer $MCP_TOKEN" ...`). `get_download_url(path)` signs
+> files left in the shared area by other MCPs (the Google Drive MCP writes to
+> `/downloads`). Raw JSON dumps are off unless `MOODLE_MCP_DUMP_DIR` is set.
+> Env knobs: `MOODLE_MCP_TRANSPORT`, `MOODLE_MCP_PORT`, `MOODLE_MCP_PUBLIC_BASE`,
+> `MOODLE_MCP_FILES_DIR`, `MOODLE_MCP_FILE_SECRET`, `MOODLE_MCP_FILE_TTL_SECONDS`.
+> See `~/PM961/llm/AGENTS.md` for the full stack rules.
+
 ## Features
 
 The server exposes the following tools.
