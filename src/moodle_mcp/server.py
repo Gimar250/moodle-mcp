@@ -168,6 +168,20 @@ def get_course_file(fileurl: str, dest_filename: str | None = None) -> api.Cours
 
 
 @mcp.tool()
+def get_course_files(courseid: int, max_files: int = 50) -> api.CourseFiles:
+    """Download every file of a course (read-only, deduplicated) and return
+    short-lived download URLs.
+
+    Each entry has the same fields as get_course_file, including
+    `download_path` (use it with get_download_url or delete_download) and
+    `download_url`. `max_files` caps how many are downloaded (default 50);
+    `skipped` counts the rest, and a per-file failure does not abort the batch
+    (it is reported in `failed`). Fetch each URL with the same
+    `Authorization: Bearer <MCP_TOKEN>` header as the MCP endpoint."""
+    return api.get_course_files(courseid, max_files)
+
+
+@mcp.tool()
 def get_download_url(path: str) -> files.DownloadLink:
     """Get a short-lived download URL for a file already in the shared downloads
     folder.
@@ -182,12 +196,33 @@ def get_download_url(path: str) -> files.DownloadLink:
         raise ValueError(f"no such file in the downloads folder: {path}")
     download_url, expires_at = files.signed_url(path)
     return {
+        "path": path,
         "filename": info.filename,
         "size_bytes": info.size_bytes,
         "content_type": info.content_type,
         "download_url": download_url,
         "expires_at": expires_at,
     }
+
+
+@mcp.tool()
+def list_downloads() -> list[files.DownloadEntry]:
+    """List the files in the shared downloads folder, newest first.
+
+    Each entry has `path` (relative key), `filename`, `size_bytes`,
+    `content_type` and `modified_at`. Use `path` with get_download_url or
+    delete_download."""
+    return files.list_files()
+
+
+@mcp.tool()
+def delete_download(path: str) -> bool:
+    """Delete a file from the shared downloads folder.
+
+    `path` is the relative key shown by list_downloads or download_path.
+    Already-issued download URLs stop working. Returns False if the file does
+    not exist."""
+    return files.delete(path)
 
 
 @mcp.tool()

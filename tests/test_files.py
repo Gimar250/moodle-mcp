@@ -89,7 +89,29 @@ class FileStoreTest(unittest.TestCase):
         os.utime(folder / stored.id, (old, old))
         files.sweep()
         self.assertFalse((folder / stored.id).exists())
-        self.assertFalse((folder / f"{stored.id}.json").exists())
+        self.assertEqual(list((folder / ".meta").glob("*.json")), [])
+
+    def test_list_and_delete(self):
+        stored = self._stored()
+        folder = Path(self._tmp.name)
+        (folder / "left-by-drive.pdf").write_bytes(b"x")
+
+        paths = {entry["path"] for entry in files.list_files()}
+        self.assertEqual(paths, {stored.id, "left-by-drive.pdf"})
+
+        self.assertTrue(files.delete("left-by-drive.pdf"))
+        self.assertFalse((folder / "left-by-drive.pdf").exists())
+
+        self.assertTrue(files.delete(stored.id))
+        self.assertFalse((folder / stored.id).exists())
+        self.assertEqual(list((folder / ".meta").glob("*.json")), [])
+
+    def test_delete_refuses_traversal_and_metadata(self):
+        self._stored()
+        meta = next((Path(self._tmp.name) / ".meta").glob("*.json"))
+        self.assertFalse(files.delete("../../etc/passwd"))
+        self.assertFalse(files.delete(f".meta/{meta.name}"))
+        self.assertTrue(meta.exists())
 
     def test_store_enforces_size_limit(self):
         with mock.patch.dict(os.environ, {"MOODLE_MCP_MAX_FILE_BYTES": "4"}):

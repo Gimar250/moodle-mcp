@@ -29,7 +29,9 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, TypedDict
+from typing import Iterable
+
+from typing_extensions import TypedDict
 from urllib.parse import quote, urlencode
 
 DEFAULT_TTL_SECONDS = 900
@@ -58,11 +60,20 @@ class ResolvedFile:
 
 
 class DownloadLink(TypedDict):
+    path: str
     filename: str
     size_bytes: int
     content_type: str
     download_url: str
     expires_at: int
+
+
+class DownloadEntry(TypedDict):
+    path: str
+    filename: str
+    size_bytes: int
+    content_type: str
+    modified_at: int
 
 
 def files_dir() -> Path:
@@ -186,6 +197,45 @@ def resolve(key: str, expires_at: int, sig: str) -> ResolvedFile | None:
     if not hmac.compare_digest(signature(key, expires_at), sig):
         return None
     return describe(key)
+
+
+def list_files(limit: int = 200) -> list[DownloadEntry]:
+    """List the files in the download area, newest first."""
+    folder = files_dir()
+    if not folder.is_dir():
+        return []
+    meta_dir = folder / _META_DIR
+    entries: list[DownloadEntry] = []
+    for path in folder.rglob("*"):
+        if not path.is_file() or meta_dir in path.parents or path.suffix == ".part":
+            continue
+        key = path.relative_to(folder).as_posix()
+        info = describe(key)
+        if info is None:
+            continue
+        entries.append(
+            {
+                "path": key,
+                "filename": info.filename,
+                "size_bytes": info.size_bytes,
+                "content_type": info.content_type,
+                "modified_at": int(path.stat().st_mtime),
+            }
+        )
+    entries.sort(key=lambda entry: entry["modified_at"], reverse=True)
+    return entries[:limit]
+
+
+def delete(key: str) -> bool:
+    """Delete a file (and its metadata) from the download area."""
+    path = _safe_path(key)
+    if path is None or not path.is_file():
+        return False
+    if (files_dir() / _META_DIR) in path.parents:
+        return False
+    path.unlink(missing_ok=True)
+    _meta_path(key).unlink(missing_ok=True)
+    return True
 
 
 def sweep() -> None:

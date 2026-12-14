@@ -17,9 +17,11 @@
 > Downloaded files are served over HTTP, not left on the server: `get_course_file`
 > stores them in `files/` and returns a short-lived signed `download_url`
 > (`/moodle/files/<key>`) that the client fetches with the same bearer token
-> (`curl -H "Authorization: Bearer $MCP_TOKEN" ...`). `get_download_url(path)` signs
-> files left in the shared area by other MCPs (the Google Drive MCP writes to
-> `/downloads`). Raw JSON dumps are off unless `MOODLE_MCP_DUMP_DIR` is set.
+> (`curl -H "Authorization: Bearer $MCP_TOKEN" ...`). `get_course_files` batches a
+> whole course; `get_download_url(path)` signs files left in the shared area by
+> other MCPs (the Google Drive MCP writes to `/downloads`); `list_downloads` and
+> `delete_download` manage that area. Raw JSON dumps are off unless
+> `MOODLE_MCP_DUMP_DIR` is set.
 > Env knobs: `MOODLE_MCP_TRANSPORT`, `MOODLE_MCP_PORT`, `MOODLE_MCP_PUBLIC_BASE`,
 > `MOODLE_MCP_FILES_DIR`, `MOODLE_MCP_FILE_SECRET`, `MOODLE_MCP_FILE_TTL_SECONDS`.
 > See `~/PM961/llm/AGENTS.md` for the full stack rules.

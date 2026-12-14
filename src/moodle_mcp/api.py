@@ -2225,8 +2225,16 @@ class CourseFile(TypedDict):
     filename: str
     size_bytes: int
     content_type: str
+    download_path: str
     download_url: str
     expires_at: int
+
+
+class CourseFiles(TypedDict):
+    courseid: int
+    files: list[CourseFile]
+    failed: list[dict]
+    skipped: int
 
 
 def get_course_file(fileurl: str, dest_filename: str | None = None) -> CourseFile:
@@ -2280,8 +2288,43 @@ def get_course_file(fileurl: str, dest_filename: str | None = None) -> CourseFil
         "filename": stored.filename,
         "size_bytes": stored.size_bytes,
         "content_type": stored.content_type,
+        "download_path": stored.id,
         "download_url": download_url,
         "expires_at": expires_at,
+    }
+
+
+def get_course_files(courseid: int, max_files: int = 50) -> CourseFiles:
+    """Download every file of a course (deduplicated) and return signed URLs."""
+    if max_files < 1:
+        raise ValueError("max_files must be at least 1")
+
+    seen: set[str] = set()
+    candidates: list[dict] = []
+    for section in get_course_content(courseid):
+        for module in section.get("modules") or []:
+            for content in module.get("contents") or []:
+                fileurl = content.get("fileurl")
+                if content.get("type") != "file" or not fileurl or fileurl in seen:
+                    continue
+                seen.add(fileurl)
+                candidates.append(content)
+
+    files_downloaded: list[CourseFile] = []
+    failed: list[dict] = []
+    for content in candidates[:max_files]:
+        try:
+            files_downloaded.append(
+                get_course_file(content["fileurl"], content.get("filename") or None)
+            )
+        except MoodleAPIError as e:
+            failed.append({"filename": content.get("filename", ""), "error": str(e)})
+
+    return {
+        "courseid": courseid,
+        "files": files_downloaded,
+        "failed": failed,
+        "skipped": max(0, len(candidates) - max_files),
     }
 
 
