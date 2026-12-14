@@ -1000,7 +1000,7 @@ def get_course_announcements(courseid: int | None = None) -> list[CourseAnnounce
         # Step 4: Get discussions from this forum
         try:
             discussions_data = get_moodle_api_data(
-                APIFunction.mod_forum_get_discussions,
+                APIFunction.mod_forum_get_forum_discussions,
                 params={"forumid": str(forum_id), "perpage": "20"},
             )
         except MoodleAPIError as e:
